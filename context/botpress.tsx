@@ -1,6 +1,9 @@
+import { supabase } from "@/utils/supabase";
+import type { User } from "@supabase/supabase-js";
 import {
   BotpressMessage,
   BotpressSession,
+  clearLocalSession,
   getMessages,
   initSession,
   pollForBotReply,
@@ -15,6 +18,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { useIsOnline } from "@/hooks/use-online";
 import { useAuth } from "./auth";
 
 export interface ChatMessage {
@@ -29,6 +33,9 @@ type BotpressContextType = {
   messages: ChatMessage[];
   isLoading: boolean;
   isInitializing: boolean;
+  /** A chat session is open. False after a failed connection attempt. */
+  isConnected: boolean;
+  retryConnection: () => void;
   sendMessage: (text: string) => Promise<void>;
   pendingMessage: string;
   setPendingMessage: (text: string) => void;
@@ -40,12 +47,34 @@ const BotpressContext = createContext<BotpressContextType>({
   messages: [],
   isLoading: false,
   isInitializing: true,
+  isConnected: false,
+  retryConnection: () => {},
   sendMessage: async () => {},
   pendingMessage: "",
   setPendingMessage: () => {},
   clearPendingMessage: () => {},
   startNewConversation: () => {},
 });
+
+/**
+ * The account keeps a reference to its chat (Botpress user + conversation) in
+ * the Supabase user's metadata, so the same chat opens on any device.
+ */
+const ACCOUNT_CHAT_KEY = "botpress_chat";
+
+function readAccountChatRef(user: User | null): BotpressSession | null {
+  const ref = user?.user_metadata?.[ACCOUNT_CHAT_KEY];
+  if (!ref?.userId || !ref?.userKey) return null;
+  return { userId: ref.userId, userKey: ref.userKey, conversationId: ref.conversationId };
+}
+
+async function saveAccountChatRef(session: BotpressSession): Promise<void> {
+  await supabase.auth.updateUser({ data: { [ACCOUNT_CHAT_KEY]: session } });
+}
+
+function sameChatRef(a: BotpressSession | null, b: BotpressSession): boolean {
+  return !!a && a.userId === b.userId && a.userKey === b.userKey && a.conversationId === b.conversationId;
+}
 
 function toChatMessage(msg: BotpressMessage, userId: string): ChatMessage {
   const { payload } = msg;
@@ -59,10 +88,18 @@ function toChatMessage(msg: BotpressMessage, userId: string): ChatMessage {
 }
 
 export function BotpressProvider({ children }: { children: React.ReactNode }) {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
+  const userId = user?.id ?? null;
+  const userRef = useRef(user);
+  userRef.current = user;
+  const previousUserIdRef = useRef<string | null | undefined>(undefined);
+  const clearingRef = useRef<Promise<void>>(Promise.resolve());
+  const freshConversationRef = useRef(false);
+  const online = useIsOnline();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isInitializing, setIsInitializing] = useState(true);
+  const [isConnected, setIsConnected] = useState(false);
   const [pendingMessage, setPendingMessage] = useState("");
   const [sessionKey, setSessionKey] = useState(0);
   const sessionRef = useRef<BotpressSession | null>(null);
@@ -106,22 +143,55 @@ export function BotpressProvider({ children }: { children: React.ReactNode }) {
     [],
   );
 
+  // React to who is using the app. Watching the id (not the user object) keeps
+  // token refreshes and metadata saves from restarting the chat.
   useEffect(() => {
-    if (!user) {
-      sessionRef.current = null;
-      setMessages([]);
-      setIsInitializing(true);
-      return;
+    if (authLoading) return;
+    const previous = previousUserIdRef.current;
+    previousUserIdRef.current = userId;
+    if (previous === undefined || previous === userId) return;
+
+    // Signed in, signed out, or switched accounts: start from that user's chat.
+    sessionRef.current = null;
+    setMessages([]);
+    setIsConnected(false);
+    setIsInitializing(true);
+    if (previous) {
+      // Logged out (or switched): don't leave the account's chat on this
+      // device for the next person.
+      clearingRef.current = clearLocalSession().catch(() => {});
     }
+  }, [authLoading, userId]);
+
+  useEffect(() => {
+    // Chat works for everyone, guests included; it only needs a connection.
+    // Offline: keep whatever is on screen and connect once back online.
+    if (authLoading || !online || sessionRef.current) return;
 
     let cancelled = false;
 
     (async () => {
       setIsInitializing(true);
       try {
-        const session = await initSession();
+        await clearingRef.current;
+        // Signed in: open the chat saved to the account. After "new
+        // conversation", keep the Botpress user but start a new thread.
+        const saved = userId ? readAccountChatRef(userRef.current) : null;
+        const seed = saved && freshConversationRef.current
+          ? { ...saved, conversationId: undefined }
+          : saved;
+        freshConversationRef.current = false;
+
+        const session = await initSession(seed);
         if (cancelled) return;
         sessionRef.current = session;
+        setIsConnected(true);
+
+        // Save the reference to the account so this chat follows the user.
+        // A guest's chat is adopted by the account they sign in to.
+        if (userId && !sameChatRef(saved, session)) {
+          saveAccountChatRef(session).catch(() => {});
+        }
 
         const history = await getMessages(session);
         if (cancelled) return;
@@ -140,7 +210,8 @@ export function BotpressProvider({ children }: { children: React.ReactNode }) {
           await doSend(session, "hi", false);
         }
       } catch {
-        // Session init failed silently
+        // The chat screen offers a retry when isConnected stays false.
+        if (!cancelled) setIsConnected(false);
       } finally {
         if (!cancelled) setIsInitializing(false);
       }
@@ -149,7 +220,13 @@ export function BotpressProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [user, doSend, sessionKey]);
+  }, [authLoading, userId, online, doSend, sessionKey]);
+
+  const retryConnection = useCallback(() => {
+    sessionRef.current = null;
+    setIsInitializing(true);
+    setSessionKey((k) => k + 1);
+  }, []);
 
   const sendMessage = useCallback(
     async (text: string) => {
@@ -163,6 +240,10 @@ export function BotpressProvider({ children }: { children: React.ReactNode }) {
 
   const startNewConversation = useCallback(() => {
     sessionRef.current = null;
+    freshConversationRef.current = true;
+    // Show "Connecting" rather than flashing the connection-error screen.
+    setIsInitializing(true);
+    setIsConnected(false);
     resetConversation().then(() => {
       setMessages([]);
       setSessionKey((k) => k + 1);
@@ -175,6 +256,8 @@ export function BotpressProvider({ children }: { children: React.ReactNode }) {
         messages,
         isLoading,
         isInitializing,
+        isConnected,
+        retryConnection,
         sendMessage,
         pendingMessage,
         setPendingMessage,

@@ -45,12 +45,35 @@ async function api<T>(
   return body as T;
 }
 
-export async function initSession(): Promise<BotpressSession> {
+/**
+ * Opens a chat session, creating the Botpress user and conversation if needed.
+ *
+ * `seed` is a reference saved to the signed-in account. When given, it wins over
+ * whatever this device has, so a user gets their own chat on any device.
+ * Without it the device's saved session is used (guests, or an account that
+ * has no chat yet, which then adopts this device's chat).
+ */
+export async function initSession(
+  seed?: Partial<BotpressSession> | null,
+): Promise<BotpressSession> {
   let [userKey, userId, conversationId] = await Promise.all([
     AsyncStorage.getItem(STORAGE.USER_KEY),
     AsyncStorage.getItem(STORAGE.USER_ID),
     AsyncStorage.getItem(STORAGE.CONV_ID),
   ]);
+
+  if (seed?.userKey && seed.userId) {
+    userKey = seed.userKey;
+    userId = seed.userId;
+    conversationId = seed.conversationId ?? null;
+    await Promise.all([
+      AsyncStorage.setItem(STORAGE.USER_KEY, userKey),
+      AsyncStorage.setItem(STORAGE.USER_ID, userId),
+      conversationId
+        ? AsyncStorage.setItem(STORAGE.CONV_ID, conversationId)
+        : AsyncStorage.removeItem(STORAGE.CONV_ID),
+    ]);
+  }
 
   if (!userKey || !userId) {
     const data = await api<{ user: { id: string }; key: string }>("/users", {
@@ -113,6 +136,11 @@ export async function getMessages(
 
 export async function resetConversation(): Promise<void> {
   await AsyncStorage.removeItem(STORAGE.CONV_ID);
+}
+
+/** Forgets this device's chat session, e.g. after logging out. */
+export async function clearLocalSession(): Promise<void> {
+  await AsyncStorage.multiRemove([STORAGE.USER_KEY, STORAGE.USER_ID, STORAGE.CONV_ID]);
 }
 
 export async function pollForBotReply(

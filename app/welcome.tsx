@@ -1,4 +1,7 @@
+import { OfflineBanner, RequirementPill } from "@/components/requirement-notice";
 import { Colors } from "@/constants/theme";
+import { useAuth } from "@/context/auth";
+import { useIsOnline } from "@/hooks/use-online";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
 import React from "react";
@@ -25,9 +28,17 @@ const features: FeatureItem[] = [
 
 export default function WelcomeScreen() {
   const router = useRouter();
+  const { continueAsGuest } = useAuth();
+  const online = useIsOnline();
+
+  // The root layout's route guards open the app once guest mode is on.
+  const handleGuest = () => continueAsGuest();
 
   return (
     <SafeAreaView style={styles.container}>
+      {!online && (
+        <OfflineBanner message="You're offline. Signing in needs internet, but you can continue as a guest." />
+      )}
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
 
         {/* Logo */}
@@ -98,6 +109,23 @@ export default function WelcomeScreen() {
           >
             <Text style={styles.secondaryButtonText}>I Already Have an Account</Text>
           </Pressable>
+
+          {!online && (
+            <View style={styles.pillRow}>
+              <RequirementPill requirement="internet" />
+              <Text style={styles.pillHint}>for sign up and login</Text>
+            </View>
+          )}
+
+          <Pressable
+            style={({ pressed }) => [styles.guestButton, { opacity: pressed ? 0.6 : 1 }]}
+            onPress={handleGuest}
+          >
+            <Text style={styles.guestButtonText}>Continue as Guest</Text>
+          </Pressable>
+          <Text style={styles.guestHint}>
+            No account needed. Tips and FAQs work offline; AI chat needs internet.
+          </Text>
         </Animated.View>
 
       </ScrollView>
@@ -231,5 +259,32 @@ const styles = StyleSheet.create({
     color: Colors.agribot.primary,
     fontSize: 16,
     fontWeight: "600",
+  },
+  pillRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
+  pillHint: {
+    fontSize: 12,
+    color: "#666666",
+  },
+  guestButton: {
+    paddingVertical: 12,
+    alignItems: "center",
+  },
+  guestButtonText: {
+    color: "#1A1A1A",
+    fontSize: 16,
+    fontWeight: "600",
+    textDecorationLine: "underline",
+  },
+  guestHint: {
+    fontSize: 13,
+    color: "#666666",
+    textAlign: "center",
+    lineHeight: 18,
+    marginTop: -8,
   },
 });

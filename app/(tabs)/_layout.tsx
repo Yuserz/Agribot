@@ -3,8 +3,11 @@ import React from "react";
 
 import { Colors } from "@/constants/theme";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 export default function TabLayout() {
+  const insets = useSafeAreaInsets();
+
   return (
     <Tabs
       screenOptions={{
@@ -15,7 +18,10 @@ export default function TabLayout() {
           backgroundColor: Colors.ui.background,
           borderTopWidth: 1,
           borderTopColor: "#e0e0e0",
+          // Sized for the 28px icons plus labels; the default height clips the labels.
+          height: 68 + insets.bottom,
           paddingTop: 8,
+          paddingBottom: insets.bottom + 8,
         },
         tabBarLabelStyle: {
           fontSize: 12,
@@ -32,7 +38,7 @@ export default function TabLayout() {
             <MaterialCommunityIcons
               name={focused ? "home" : "home-outline"}
               size={28}
-              color={color}
+              color={color as string}
             />
           ),
         }}
@@ -45,7 +51,7 @@ export default function TabLayout() {
             <MaterialCommunityIcons
               name={focused ? "chat" : "chat-outline"}
               size={28}
-              color={color}
+              color={color as string}
             />
           ),
         }}
@@ -58,7 +64,7 @@ export default function TabLayout() {
             <MaterialCommunityIcons
               name={focused ? "help-circle" : "help-circle-outline"}
               size={28}
-              color={color}
+              color={color as string}
             />
           ),
         }}
@@ -71,7 +77,7 @@ export default function TabLayout() {
             <MaterialCommunityIcons
               name={focused ? "account" : "account-outline"}
               size={28}
-              color={color}
+              color={color as string}
             />
           ),
         }}

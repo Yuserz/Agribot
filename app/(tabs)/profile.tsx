@@ -1,30 +1,45 @@
+import { Requirement, RequirementPill } from "@/components/requirement-notice";
 import { Colors } from "@/constants/theme";
 import { useAuth } from "@/context/auth";
+import { useIsOnline } from "@/hooks/use-online";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
 import React from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import Animated, { FadeIn, FadeInRight, FadeInUp, ZoomIn } from "react-native-reanimated";
+import Animated, { FadeIn, FadeInRight, FadeInUp } from "react-native-reanimated";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 export default function ProfileScreen() {
   const { user, signOut } = useAuth();
   const router = useRouter();
 
-  const displayName = user?.user_metadata?.full_name || user?.email?.split("@")[0] || "User";
-  const displayEmail = user?.email || "";
+  const online = useIsOnline();
+  const isGuest = !user;
 
-  const handleLogout = async () => {
-    await signOut();
-    router.replace("/welcome");
-  };
+  const displayName = isGuest
+    ? "Guest"
+    : user?.user_metadata?.full_name || user?.email?.split("@")[0] || "User";
+  const displayEmail = isGuest ? "Not signed in" : user?.email || "";
 
-  const menuItems = [
-    { id: "1", icon: "cog", label: "Account Settings", description: "Manage your account preferences", onPress: () => {} },
-    { id: "2", icon: "bell", label: "Notifications", description: "Configure notification preferences", onPress: () => {} },
-    { id: "3", icon: "help-circle", label: "Help & Support", description: "Get help and contact support", onPress: () => {} },
-    { id: "4", icon: "shield", label: "Privacy & Security", description: "Manage your privacy settings", onPress: () => {} },
+  // The root layout's route guards return the user to the welcome screen.
+  const handleLogout = () => signOut();
+
+  const goToLogin = () => router.push("/auth/login");
+
+  // Items tied to an account send guests to log in and say so.
+  const menuItems: {
+    id: string;
+    icon: string;
+    label: string;
+    description: string;
+    needsAccount: boolean;
+    onPress: () => void;
+  }[] = [
+    { id: "1", icon: "cog", label: "Account Settings", description: "Manage your account preferences", needsAccount: true, onPress: () => {} },
+    { id: "2", icon: "bell", label: "Notifications", description: "Configure notification preferences", needsAccount: true, onPress: () => {} },
+    { id: "3", icon: "help-circle", label: "Help & Support", description: "Get help and contact support", needsAccount: false, onPress: () => {} },
+    { id: "4", icon: "shield", label: "Privacy & Security", description: "Manage your privacy settings", needsAccount: true, onPress: () => {} },
   ];
 
   return (
@@ -39,11 +54,11 @@ export default function ProfileScreen() {
             end={{ x: 1, y: 1 }}
             style={styles.profileHeader}
           >
-            <Animated.View entering={ZoomIn.delay(150).springify().damping(14)} style={styles.avatarContainer}>
+            <View style={styles.avatarContainer}>
               <View style={styles.avatarCircle}>
                 <MaterialCommunityIcons name="account" size={60} color={Colors.agribot.primary} />
               </View>
-            </Animated.View>
+            </View>
             <Animated.View entering={FadeInUp.delay(250).duration(400)}>
               <Text style={styles.profileName}>{displayName}</Text>
               <Text style={styles.profileEmail}>{displayEmail}</Text>
@@ -51,22 +66,58 @@ export default function ProfileScreen() {
           </LinearGradient>
         </Animated.View>
 
+        {/* Guest: sign-in prompt */}
+        {isGuest && (
+          <Animated.View entering={FadeInUp.delay(200).duration(400)} style={styles.guestCard}>
+            <Text style={styles.guestTitle}>Save your chats</Text>
+            <Text style={styles.guestText}>
+              As a guest, your AgriBot chat is kept on this phone only. A free account
+              saves it to your account, so you can pick it up after logging out or on
+              another phone.
+            </Text>
+            {!online && (
+              <View style={styles.guestPillRow}>
+                <RequirementPill requirement="internet" />
+                <Text style={styles.guestPillHint}>to log in or sign up</Text>
+              </View>
+            )}
+            <View style={styles.guestButtons}>
+              <Pressable
+                style={({ pressed }) => [styles.guestPrimary, { opacity: pressed ? 0.85 : 1 }]}
+                onPress={goToLogin}
+              >
+                <Text style={styles.guestPrimaryText}>Log In</Text>
+              </Pressable>
+              <Pressable
+                style={({ pressed }) => [styles.guestSecondary, { opacity: pressed ? 0.7 : 1 }]}
+                onPress={() => router.push("/auth/signup")}
+              >
+                <Text style={styles.guestSecondaryText}>Create Account</Text>
+              </Pressable>
+            </View>
+          </Animated.View>
+        )}
+
         {/* Menu Items */}
         <View style={styles.menuContainer}>
-          {menuItems.map((item, index) => (
-            <Animated.View
-              key={item.id}
-              entering={FadeInRight.delay(300 + index * 80).duration(400)}
-            >
-              <MenuItem
-                icon={item.icon}
-                label={item.label}
-                description={item.description}
-                onPress={item.onPress}
-                isLast={index === menuItems.length - 1}
-              />
-            </Animated.View>
-          ))}
+          {menuItems.map((item, index) => {
+            const locked = isGuest && item.needsAccount;
+            return (
+              <Animated.View
+                key={item.id}
+                entering={FadeInRight.delay(300 + index * 80).duration(400)}
+              >
+                <MenuItem
+                  icon={item.icon}
+                  label={item.label}
+                  description={item.description}
+                  onPress={locked ? goToLogin : item.onPress}
+                  requirement={locked ? "account" : undefined}
+                  isLast={index === menuItems.length - 1}
+                />
+              </Animated.View>
+            );
+          })}
         </View>
 
         {/* About AgriBot */}
@@ -84,8 +135,8 @@ export default function ProfileScreen() {
             style={({ pressed }) => [styles.logoutButton, { opacity: pressed ? 0.8 : 1 }]}
             onPress={handleLogout}
           >
-            <MaterialCommunityIcons name="logout" size={20} color="#e53e3e" />
-            <Text style={styles.logoutText}>Log Out</Text>
+            <MaterialCommunityIcons name={isGuest ? "exit-to-app" : "logout"} size={20} color="#e53e3e" />
+            <Text style={styles.logoutText}>{isGuest ? "Exit Guest Mode" : "Log Out"}</Text>
           </Pressable>
         </Animated.View>
 
@@ -99,10 +150,12 @@ interface MenuItemProps {
   label: string;
   description: string;
   onPress: () => void;
+  /** Shown instead of the chevron when the item can't be used yet. */
+  requirement?: Requirement;
   isLast?: boolean;
 }
 
-function MenuItem({ icon, label, description, onPress, isLast }: MenuItemProps) {
+function MenuItem({ icon, label, description, onPress, requirement, isLast }: MenuItemProps) {
   return (
     <Pressable
       style={({ pressed }) => [
@@ -118,6 +171,11 @@ function MenuItem({ icon, label, description, onPress, isLast }: MenuItemProps) 
       <View style={styles.menuItemContent}>
         <Text style={styles.menuLabel}>{label}</Text>
         <Text style={styles.menuDescription}>{description}</Text>
+        {requirement && (
+          <View style={styles.menuPill}>
+            <RequirementPill requirement={requirement} />
+          </View>
+        )}
       </View>
       <MaterialCommunityIcons name="chevron-right" size={24} color={Colors.ui.textMuted} />
     </Pressable>
@@ -178,6 +236,44 @@ const styles = StyleSheet.create({
   menuItemContent: { flex: 1 },
   menuLabel: { fontSize: 16, fontWeight: "600", color: Colors.ui.textPrimary, marginBottom: 2 },
   menuDescription: { fontSize: 13, color: Colors.ui.textSecondary },
+  menuPill: { marginTop: 6 },
+  guestCard: {
+    marginHorizontal: 16,
+    marginBottom: 24,
+    padding: 16,
+    backgroundColor: Colors.ui.cardBackground,
+    borderRadius: 12,
+    shadowColor: Colors.ui.shadowColor,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    elevation: 1,
+  },
+  guestTitle: { fontSize: 17, fontWeight: "700", color: Colors.ui.textPrimary, marginBottom: 6 },
+  guestText: { fontSize: 14, lineHeight: 20, color: Colors.ui.textSecondary, marginBottom: 12 },
+  guestPillRow: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 12 },
+  guestPillHint: { fontSize: 12, color: Colors.ui.textSecondary },
+  guestButtons: { flexDirection: "row", gap: 10 },
+  guestPrimary: {
+    flex: 1,
+    backgroundColor: Colors.agribot.primary,
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: "center",
+    // Same border as the outlined button so both are the same height.
+    borderWidth: 1.5,
+    borderColor: Colors.agribot.primary,
+  },
+  guestPrimaryText: { color: Colors.ui.white, fontSize: 15, fontWeight: "600" },
+  guestSecondary: {
+    flex: 1,
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: "center",
+    borderWidth: 1.5,
+    borderColor: Colors.agribot.primary,
+  },
+  guestSecondaryText: { color: Colors.agribot.primary, fontSize: 15, fontWeight: "600" },
   aboutContainer: {
     marginHorizontal: 16,
     marginBottom: 8,

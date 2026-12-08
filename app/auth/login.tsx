@@ -1,4 +1,7 @@
+import { OfflineBanner } from "@/components/requirement-notice";
 import { Colors } from "@/constants/theme";
+import { useIsOnline } from "@/hooks/use-online";
+import { friendlyAuthError } from "@/utils/auth-error";
 import { supabase } from "@/utils/supabase";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
@@ -26,26 +29,35 @@ export default function LoginScreen() {
   const [rememberMe, setRememberMe] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const online = useIsOnline();
 
   const handleLogin = async () => {
+    if (!online) { setError("Logging in needs an internet connection."); return; }
     if (!email || !password) { setError("Please enter your email and password."); return; }
     setError("");
     setLoading(true);
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
     setLoading(false);
-    if (error) { setError(error.message); } else { router.replace("/(tabs)"); }
+    // On success the root layout's route guards leave the auth screens.
+    if (error) setError(friendlyAuthError(error.message));
   };
 
   const handleForgotPassword = async () => {
+    if (!online) { Alert.alert("No internet", "Resetting your password needs an internet connection."); return; }
     if (!email) { Alert.alert("Reset Password", "Enter your email above, then tap Forgot Password."); return; }
-    const { error } = await supabase.auth.resetPasswordForEmail(email);
-    if (error) { Alert.alert("Error", error.message); }
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim());
+    if (error) { Alert.alert("Error", friendlyAuthError(error.message)); }
     else { Alert.alert("Check your email", "A password reset link has been sent."); }
   };
 
   return (
     <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      {!online && <OfflineBanner message="You're offline. Logging in needs internet." />}
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
 
         {/* Header */}
         <Animated.View entering={FadeIn.duration(400)} style={styles.header}>
@@ -79,6 +91,9 @@ export default function LoginScreen() {
               value={email}
               onChangeText={setEmail}
               keyboardType="email-address"
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="email"
             />
           </View>
         </Animated.View>
@@ -110,7 +125,6 @@ export default function LoginScreen() {
               onValueChange={setRememberMe}
               trackColor={{ false: "#e0e0e0", true: Colors.agribot.primary }}
               thumbColor={rememberMe ? "white" : "#f0f0f0"}
-              style={styles.checkbox}
             />
             <Text style={styles.checkboxLabel}>Remember me</Text>
           </View>
@@ -131,12 +145,13 @@ export default function LoginScreen() {
             style={({ pressed }) => [{ opacity: pressed || loading ? 0.85 : 1 }]}
             onPress={handleLogin}
             disabled={loading}
+            accessibilityState={{ disabled: !online || loading }}
           >
             <LinearGradient
-              colors={["#25d366", Colors.agribot.primary, Colors.agribot.dark]}
+              colors={online ? ["#25d366", Colors.agribot.primary, Colors.agribot.dark] : ["#c9d1cc", "#b9c2bc"]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 0 }}
-              style={styles.loginButton}
+              style={[styles.loginButton, !online && styles.buttonOffline]}
             >
               {loading ? <ActivityIndicator color="white" /> : <Text style={styles.loginButtonText}>Login</Text>}
             </LinearGradient>
@@ -145,7 +160,7 @@ export default function LoginScreen() {
 
         {/* Sign Up Link */}
         <Animated.View entering={FadeIn.delay(580).duration(400)} style={styles.signUpContainer}>
-          <Text style={styles.signUpText}>Dont have an account? </Text>
+          <Text style={styles.signUpText}>Don&apos;t have an account? </Text>
           <Pressable onPress={() => router.push("/auth/signup")}>
             <Text style={styles.signUpLink}>Sign Up</Text>
           </Pressable>
@@ -190,7 +205,6 @@ const styles = StyleSheet.create({
     marginBottom: 24,
   },
   checkboxContainer: { flexDirection: "row", alignItems: "center", gap: 8 },
-  checkbox: { width: 18, height: 18 },
   checkboxLabel: { fontSize: 14, fontWeight: "400", color: "#666" },
   forgotPasswordLink: { fontSize: 14, fontWeight: "600", color: Colors.agribot.primary },
   loginButton: {
@@ -206,6 +220,7 @@ const styles = StyleSheet.create({
     elevation: 5,
   },
   loginButtonText: { color: "white", fontSize: 18, fontWeight: "600" },
+  buttonOffline: { elevation: 0, shadowOpacity: 0 },
   signUpContainer: { flexDirection: "row", justifyContent: "center", alignItems: "center" },
   signUpText: { fontSize: 14, fontWeight: "400", color: "#666" },
   signUpLink: { fontSize: 14, fontWeight: "600", color: Colors.agribot.primary },

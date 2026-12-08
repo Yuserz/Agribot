@@ -1,4 +1,7 @@
+import { OfflineBanner } from "@/components/requirement-notice";
 import { Colors } from "@/constants/theme";
+import { useIsOnline } from "@/hooks/use-online";
+import { friendlyAuthError } from "@/utils/auth-error";
 import { supabase } from "@/utils/supabase";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
@@ -30,8 +33,11 @@ export default function SignUpScreen() {
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const online = useIsOnline();
+  const canSubmit = online && agreedToTerms;
 
   const handleSignUp = async () => {
+    if (!online) { setError("Creating an account needs an internet connection."); return; }
     if (!fullName || !email || !password || !confirmPassword) { setError("Please fill in all required fields."); return; }
     if (password !== confirmPassword) { setError("Passwords do not match."); return; }
     if (password.length < 6) { setError("Password must be at least 6 characters."); return; }
@@ -39,15 +45,14 @@ export default function SignUpScreen() {
     setError("");
     setLoading(true);
     const { data, error } = await supabase.auth.signUp({
-      email,
+      email: email.trim(),
       password,
       options: { data: { full_name: fullName, phone } },
     });
     setLoading(false);
-    if (error) { setError(error.message); return; }
-    if (data.session) {
-      router.replace("/(tabs)");
-    } else {
+    if (error) { setError(friendlyAuthError(error.message)); return; }
+    // With a session, the root layout's route guards leave the auth screens.
+    if (!data.session) {
       Alert.alert(
         "Check your email",
         "A confirmation link has been sent to your email. Please verify before logging in.",
@@ -58,7 +63,12 @@ export default function SignUpScreen() {
 
   return (
     <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      {!online && <OfflineBanner message="You're offline. Creating an account needs internet." />}
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
 
         {/* Header */}
         <Animated.View entering={FadeIn.duration(400)} style={styles.header}>
@@ -107,6 +117,9 @@ export default function SignUpScreen() {
               value={email}
               onChangeText={setEmail}
               keyboardType="email-address"
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="email"
             />
           </View>
         </Animated.View>
@@ -192,13 +205,15 @@ export default function SignUpScreen() {
           <Pressable
             style={({ pressed }) => [{ opacity: pressed || loading ? 0.85 : 1 }]}
             onPress={handleSignUp}
-            disabled={loading}
+            // Locked until the terms are accepted.
+            disabled={loading || !agreedToTerms}
+            accessibilityState={{ disabled: !canSubmit || loading }}
           >
             <LinearGradient
-              colors={["#25d366", Colors.agribot.primary, Colors.agribot.dark]}
+              colors={canSubmit ? ["#25d366", Colors.agribot.primary, Colors.agribot.dark] : ["#c9d1cc", "#b9c2bc"]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 0 }}
-              style={styles.signUpButton}
+              style={[styles.signUpButton, !canSubmit && styles.buttonOffline]}
             >
               {loading ? <ActivityIndicator color="white" /> : <Text style={styles.signUpButtonText}>Sign Up</Text>}
             </LinearGradient>
@@ -262,6 +277,7 @@ const styles = StyleSheet.create({
     elevation: 5,
   },
   signUpButtonText: { color: "white", fontSize: 18, fontWeight: "600" },
+  buttonOffline: { elevation: 0, shadowOpacity: 0 },
   loginContainer: { flexDirection: "row", justifyContent: "center", alignItems: "center" },
   loginText: { fontSize: 14, fontWeight: "400", color: "#666" },
   loginLink: { fontSize: 14, fontWeight: "600", color: Colors.agribot.primary },

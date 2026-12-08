@@ -1,6 +1,8 @@
+import { RequirementPill } from "@/components/requirement-notice";
 import { Colors } from "@/constants/theme";
 import { useAuth } from "@/context/auth";
 import { useBotpress } from "@/context/botpress";
+import { useIsOnline } from "@/hooks/use-online";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
@@ -12,6 +14,9 @@ export default function HomeScreen() {
   const { user } = useAuth();
   const { setPendingMessage } = useBotpress();
   const router = useRouter();
+  const online = useIsOnline();
+  // Quick actions are shortcuts into the AI chat, which needs a connection.
+  const chatBlockedBy = online ? null : "internet";
   const displayName =
     user?.user_metadata?.full_name || user?.email?.split("@")[0] || "guest";
 
@@ -78,7 +83,8 @@ export default function HomeScreen() {
   ];
 
   const handleQuickAction = (message: string) => {
-    setPendingMessage(message);
+    // Offline, the Chat tab explains why it can't answer, so don't queue the question.
+    if (!chatBlockedBy) setPendingMessage(message);
     router.push("/(tabs)/chatbot");
   };
 
@@ -99,10 +105,31 @@ export default function HomeScreen() {
           </LinearGradient>
         </Animated.View>
 
+        {/* Guest notice */}
+        {!user && (
+          <Animated.View entering={FadeInDown.delay(100).duration(450)} style={[styles.card, styles.guestCard]}>
+            <View style={styles.guestIcon}>
+              <MaterialCommunityIcons name="account-outline" size={24} color={Colors.agribot.primary} />
+            </View>
+            <View style={styles.guestContent}>
+              <Text style={styles.guestTitle}>You&apos;re browsing as a guest</Text>
+              <Text style={styles.guestText}>
+                Everything works without an account. Sign in to keep your AgriBot chats on your account.
+              </Text>
+            </View>
+            <TouchableOpacity onPress={() => router.push("/auth/login")} style={styles.guestButton}>
+              <Text style={styles.guestButtonText}>Sign In</Text>
+            </TouchableOpacity>
+          </Animated.View>
+        )}
+
         {/* Quick Actions Card */}
         <Animated.View entering={FadeInDown.delay(150).duration(450)} style={[styles.card, styles.quickActionsCard]}>
-          <Text style={styles.cardTitle}>Quick Actions</Text>
-          <View style={styles.actionsGrid}>
+          <View style={styles.cardTitleRow}>
+            <Text style={[styles.cardTitle, styles.cardTitleInRow]}>Quick Actions</Text>
+            {chatBlockedBy && <RequirementPill requirement={chatBlockedBy} />}
+          </View>
+          <View style={[styles.actionsGrid, chatBlockedBy && styles.actionsGridBlocked]}>
             {quickActions.map((action, index) => (
               <Animated.View
                 key={action.id}
@@ -172,6 +199,34 @@ const styles = StyleSheet.create({
   },
   quickActionsCard: { marginBottom: 24 },
   cardTitle: { fontSize: 18, fontWeight: "700", color: Colors.ui.textPrimary, marginBottom: 16 },
+  cardTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 16,
+    gap: 8,
+  },
+  cardTitleInRow: { marginBottom: 0 },
+  actionsGridBlocked: { opacity: 0.55 },
+  guestCard: { flexDirection: "row", alignItems: "center", gap: 12, padding: 16 },
+  guestIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: "rgba(29, 184, 84, 0.15)",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  guestContent: { flex: 1 },
+  guestTitle: { fontSize: 15, fontWeight: "700", color: Colors.ui.textPrimary, marginBottom: 2 },
+  guestText: { fontSize: 13, lineHeight: 18, color: Colors.ui.textSecondary },
+  guestButton: {
+    backgroundColor: Colors.agribot.primary,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+  guestButtonText: { color: Colors.ui.white, fontSize: 13, fontWeight: "600" },
   actionsGrid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between" },
   actionItem: { width: "48%", marginBottom: 16 },
   actionTouchable: { alignItems: "center" },

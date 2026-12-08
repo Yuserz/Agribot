@@ -200,6 +200,17 @@ export default function FAQScreen() {
         renderItem={renderCategorySection}
         keyExtractor={(item) => item.category}
         contentContainerStyle={styles.listContent}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        ListEmptyComponent={
+          <View style={styles.emptyState}>
+            <MaterialCommunityIcons name="text-search" size={40} color={Colors.ui.textMuted} />
+            <Text style={styles.emptyTitle}>No matching questions</Text>
+            <Text style={styles.emptyText}>
+              Try another word, or ask AgriBot in the Chat tab.
+            </Text>
+          </View>
+        }
       />
     </SafeAreaView>
   );
@@ -207,6 +218,9 @@ export default function FAQScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.ui.backgroundAlt },
+  emptyState: { alignItems: "center", paddingTop: 48, paddingHorizontal: 32, gap: 8 },
+  emptyTitle: { fontSize: 16, fontWeight: "600", color: Colors.ui.textPrimary },
+  emptyText: { fontSize: 14, color: Colors.ui.textSecondary, textAlign: "center" },
   headerSection: {
     paddingHorizontal: 20,
     paddingTop: 20,

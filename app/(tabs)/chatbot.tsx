@@ -1,7 +1,10 @@
+import { OfflineBanner, RequirementGate } from "@/components/requirement-notice";
 import { Colors } from "@/constants/theme";
+import { useAuth } from "@/context/auth";
 import { ChatMessage, useBotpress } from "@/context/botpress";
+import { useIsOnline } from "@/hooks/use-online";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import * as Speech from "expo-speech";
 import Markdown from "react-native-markdown-display";
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -75,11 +78,16 @@ export default function ChatbotScreen() {
     messages,
     isLoading,
     isInitializing,
+    isConnected,
+    retryConnection,
     sendMessage,
     pendingMessage,
     clearPendingMessage,
     startNewConversation,
   } = useBotpress();
+  const { user } = useAuth();
+  const online = useIsOnline();
+  const router = useRouter();
 
   const [inputText, setInputText] = useState("");
   const [ttsEnabled, setTtsEnabled] = useState(false);
@@ -89,12 +97,20 @@ export default function ChatbotScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      if (pendingMessage && !isInitializing && !isLoading) {
+      if (pendingMessage && online && isConnected && !isInitializing && !isLoading) {
         const msg = pendingMessage;
         clearPendingMessage();
         sendMessage(msg);
       }
-    }, [pendingMessage, isInitializing, isLoading, sendMessage, clearPendingMessage]),
+    }, [pendingMessage, online, isConnected, isInitializing, isLoading, sendMessage, clearPendingMessage]),
+  );
+
+  // Stop reading a reply aloud when the user leaves the Chat tab.
+  useFocusEffect(
+    useCallback(() => () => {
+      Speech.stop();
+      setSpeakingId(null);
+    }, []),
   );
 
   const scrollToBottom = useCallback(() => {
@@ -133,7 +149,7 @@ export default function ChatbotScreen() {
   }, [messages, ttsEnabled, speakText]);
 
   const handleSend = async (text: string) => {
-    if (!text.trim() || isLoading || isInitializing) return;
+    if (!text.trim() || isLoading || isInitializing || !online) return;
     setInputText("");
     scrollToBottom();
     await sendMessage(text.trim());
@@ -206,7 +222,7 @@ export default function ChatbotScreen() {
                     key={choice.value}
                     style={({ pressed }) => [styles.choiceButton, pressed && styles.choiceButtonPressed]}
                     onPress={() => handleChoiceSelect(choice.value)}
-                    disabled={isLoading}
+                    disabled={isLoading || !online}
                   >
                     <Text style={styles.choiceButtonText}>{choice.label}</Text>
                   </Pressable>
@@ -228,7 +244,34 @@ export default function ChatbotScreen() {
     );
   };
 
-  if (isInitializing) {
+  if (!online && messages.length === 0) {
+    return (
+      <SafeAreaView style={styles.container} edges={["top", "left", "right"]}>
+        <RequirementGate
+          requirement="internet"
+          title="You're offline"
+          message="AgriBot chat needs an internet connection. It will reconnect on its own. Meanwhile, tips and FAQs work offline."
+          primary={{ label: "Browse FAQs", onPress: () => router.navigate("/(tabs)/faq") }}
+        />
+      </SafeAreaView>
+    );
+  }
+
+  if (online && !isInitializing && !isConnected) {
+    return (
+      <SafeAreaView style={styles.container} edges={["top", "left", "right"]}>
+        <RequirementGate
+          requirement="internet"
+          title="Couldn't reach AgriBot"
+          message="The chat service didn't respond. Check your connection and try again."
+          primary={{ label: "Try Again", onPress: retryConnection }}
+          secondary={{ label: "Browse FAQs", onPress: () => router.navigate("/(tabs)/faq") }}
+        />
+      </SafeAreaView>
+    );
+  }
+
+  if (isInitializing && online) {
     return (
       <SafeAreaView style={[styles.container, styles.centerContent]}>
         <ActivityIndicator size="large" color={Colors.agribot.primary} />
@@ -256,11 +299,32 @@ export default function ChatbotScreen() {
               color={ttsEnabled ? Colors.agribot.primary : Colors.ui.textSecondary}
             />
           </Pressable>
-          <Pressable onPress={handleNewConversation} style={styles.headerButton} hitSlop={8}>
+          <Pressable
+            onPress={handleNewConversation}
+            style={[styles.headerButton, !online && styles.headerButtonDisabled]}
+            hitSlop={8}
+            disabled={!online}
+            accessibilityLabel="New conversation"
+          >
             <MaterialCommunityIcons name="chat-plus-outline" size={22} color={Colors.ui.textSecondary} />
           </Pressable>
         </View>
       </Animated.View>
+
+      {!online && (
+        <OfflineBanner message="You're offline. Your chat is saved, but AgriBot can't reply until you reconnect." />
+      )}
+      {online && !user && (
+        <View style={styles.guestStrip}>
+          <MaterialCommunityIcons name="information-outline" size={16} color={Colors.ui.textSecondary} />
+          <Text style={styles.guestStripText}>
+            Chatting as a guest. This chat is kept on this phone only.
+          </Text>
+          <Pressable onPress={() => router.push("/auth/login")} hitSlop={8}>
+            <Text style={styles.guestStripLink}>Log in to save it</Text>
+          </Pressable>
+        </View>
+      )}
 
       <KeyboardAvoidingView
         behavior={Platform.OS === "ios" ? "padding" : "height"}
@@ -288,13 +352,13 @@ export default function ChatbotScreen() {
         <View style={styles.inputContainer}>
           <TextInput
             style={styles.input}
-            placeholder="Ask me anything..."
+            placeholder={online ? "Ask me anything..." : "Connect to the internet to chat"}
             placeholderTextColor={Colors.ui.textMuted}
             value={inputText}
             onChangeText={setInputText}
             multiline
             maxLength={500}
-            editable={!isLoading && !isInitializing}
+            editable={online && !isLoading && !isInitializing}
           />
           {showSend && (
             <Pressable
@@ -371,6 +435,20 @@ const styles = StyleSheet.create({
   headerTitle: { fontSize: 18, fontWeight: "700", color: Colors.ui.textPrimary },
   headerRight: { flexDirection: "row", alignItems: "center", gap: 4 },
   headerButton: { padding: 8 },
+  headerButtonDisabled: { opacity: 0.35 },
+  guestStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    backgroundColor: Colors.ui.background,
+    borderBottomWidth: 1,
+    borderBottomColor: "#eeeeee",
+  },
+  guestStripText: { flexShrink: 1, fontSize: 12, color: Colors.ui.textSecondary },
+  guestStripLink: { fontSize: 12, fontWeight: "600", color: Colors.agribot.primary },
   keyboardAvoidingView: { flex: 1, flexDirection: "column", justifyContent: "space-between" },
   messagesList: {
     paddingHorizontal: 16,
